@@ -1,0 +1,5 @@
+{
+  "name": "SiBosGadget ERP",
+  "description": "A comprehensive accounting ERP system for SiBosGadget, a store selling mobile phones, laptops, and tablets. This application provides modules for master data management, sales processing, and detailed reporting with analytics.",
+  "requestFramePermissions": []
+}
