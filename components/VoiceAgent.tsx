@@ -121,10 +121,6 @@ const VoiceAgent: React.FC<VoiceAgentProps> = ({ products, sales }) => {
 
     try {
         const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-        // Use gemini-2.5-flash for fast text responses
-        // Create a stateless request with history injected manually if needed, 
-        // or just a fresh turn with the latest system instruction.
-        // For simplicity and to ensure latest inventory data, we treat it as a fresh query with history context.
         
         const chat = ai.chats.create({
             model: 'gemini-2.5-flash',
@@ -164,8 +160,7 @@ const VoiceAgent: React.FC<VoiceAgentProps> = ({ products, sales }) => {
     setIsConnecting(true);
     setIsOpen(true); // Open chat window when connecting
     try {
-      if (!process.env.API_KEY) throw new Error("API Key tidak ditemukan.");
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("Browser tidak support audio.");
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("Browser tidak support audio atau HTTPS tidak aktif.");
 
       const stream = await navigator.mediaDevices.getUserMedia({ 
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
@@ -175,6 +170,10 @@ const VoiceAgent: React.FC<VoiceAgentProps> = ({ products, sales }) => {
       const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
       inputAudioContextRef.current = new AudioContextClass({ sampleRate: 16000 });
       outputAudioContextRef.current = new AudioContextClass({ sampleRate: 24000 });
+      
+      // Resume audio contexts which might be suspended by browser policies
+      await inputAudioContextRef.current.resume();
+      await outputAudioContextRef.current.resume();
       
       outputNodeRef.current = outputAudioContextRef.current.createGain();
       outputNodeRef.current.connect(outputAudioContextRef.current.destination);
@@ -210,6 +209,10 @@ const VoiceAgent: React.FC<VoiceAgentProps> = ({ products, sales }) => {
             const base64Audio = message.serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
             if (base64Audio && outputAudioContextRef.current && outputNodeRef.current) {
                 const ctx = outputAudioContextRef.current;
+                
+                // Ensure context is running
+                if (ctx.state === 'suspended') await ctx.resume();
+
                 nextStartTimeRef.current = Math.max(nextStartTimeRef.current, ctx.currentTime);
                 const audioBuffer = await decodeAudioData(decode(base64Audio), ctx, 24000, 1);
                 const source = ctx.createBufferSource();
@@ -292,7 +295,7 @@ const VoiceAgent: React.FC<VoiceAgentProps> = ({ products, sales }) => {
       console.error("Connection failed", error);
       setIsConnecting(false);
       disconnect();
-      alert("Gagal koneksi Voice AI. Silakan gunakan mode Chat Teks.");
+      alert(`Gagal koneksi Voice AI: ${error.message}`);
     }
   };
 
