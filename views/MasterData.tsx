@@ -1,12 +1,15 @@
 
 import React, { useState } from 'react';
-import { mockProducts } from '../data/mockData';
 import { Product, ProductStatus } from '../types';
 import { PlusCircleIcon, EditIcon, TrashIcon } from '../components/icons';
 import ProductModal from '../components/ProductModal';
 
-const MasterData: React.FC = () => {
-    const [products, setProducts] = useState<Product[]>(mockProducts);
+interface MasterDataProps {
+    products: Product[];
+    setProducts: React.Dispatch<React.SetStateAction<Product[]>>;
+}
+
+const MasterData: React.FC<MasterDataProps> = ({ products, setProducts }) => {
     const [searchTerm, setSearchTerm] = useState('');
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [productToEdit, setProductToEdit] = useState<Product | null>(null);

@@ -1,20 +1,31 @@
 
 import React, { useState } from 'react';
-import { mockProducts } from '../data/mockData';
-import { Product, CartItem, Customer, PaymentMethod } from '../types';
+import { Product, CartItem, Customer, PaymentMethod, Sale, PaymentStatus } from '../types';
 import { TrashIcon, PlusCircleIcon } from '../components/icons';
 
-const Sales: React.FC = () => {
-    const [products] = useState<Product[]>(mockProducts.filter(p => p.stock > 0));
+interface SalesProps {
+    products: Product[];
+    setProducts: React.Dispatch<React.SetStateAction<Product[]>>;
+    sales: Sale[];
+    setSales: React.Dispatch<React.SetStateAction<Sale[]>>;
+}
+
+const Sales: React.FC<SalesProps> = ({ products, setProducts, sales, setSales }) => {
     const [cart, setCart] = useState<CartItem[]>([]);
     const [customer, setCustomer] = useState<Customer>({ name: '', address: '', phone: '' });
     const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(PaymentMethod.Tunai);
     const [searchTerm, setSearchTerm] = useState('');
 
+    const availableProducts = products.filter(p => p.stock > 0);
+
     const addToCart = (product: Product) => {
         setCart(prevCart => {
             const existingItem = prevCart.find(item => item.id === product.id);
             if (existingItem) {
+                if (existingItem.quantity >= product.stock) {
+                    alert(`Stok tidak cukup! Hanya tersisa ${product.stock}`);
+                    return prevCart;
+                }
                 return prevCart.map(item =>
                     item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item
                 );
@@ -26,15 +37,25 @@ const Sales: React.FC = () => {
     const updateQuantity = (productId: string, quantity: number) => {
         if (quantity < 1) {
             removeFromCart(productId);
-        } else {
-            setCart(cart.map(item => item.id === productId ? { ...item, quantity } : item));
+            return;
         }
+        
+        const product = products.find(p => p.id === productId);
+        if (product && quantity > product.stock) {
+            alert(`Stok tidak cukup! Hanya tersisa ${product.stock}`);
+            return;
+        }
+
+        setCart(cart.map(item => item.id === productId ? { ...item, quantity } : item));
     };
     
     const removeFromCart = (productId: string) => {
         setCart(cart.filter(item => item.id !== productId));
     };
     
+    const formatCurrency = (value: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(value);
+    const total = cart.reduce((sum, item) => sum + item.sellPrice * item.quantity, 0);
+
     const handleCheckout = () => {
         if (cart.length === 0) {
             alert("Keranjang belanja kosong!");
@@ -45,7 +66,32 @@ const Sales: React.FC = () => {
             return;
         }
         
-        const invoiceNumber = `INV/SBG/${new Date().getFullYear()}/${String(new Date().getMonth() + 1).padStart(2, '0')}/${String(Math.floor(Math.random()*1000)).padStart(3,'0')}`;
+        const invoiceNumber = `INV/SBG/${new Date().getFullYear()}/${String(new Date().getMonth() + 1).padStart(2, '0')}/${String(Math.floor(Math.random()*10000)).padStart(4,'0')}`;
+        
+        const newSale: Sale = {
+            invoiceNumber,
+            date: new Date(),
+            customer: { ...customer },
+            items: [...cart],
+            total: total,
+            paymentMethod: paymentMethod,
+            paymentStatus: PaymentStatus.Lunas, // Simplified for POS
+            shippingReceipt: ''
+        };
+
+        // 1. Update Sales History
+        setSales(prev => [...prev, newSale]);
+
+        // 2. Update Product Stock
+        const newProducts = products.map(p => {
+            const cartItem = cart.find(c => c.id === p.id);
+            if (cartItem) {
+                return { ...p, stock: p.stock - cartItem.quantity };
+            }
+            return p;
+        });
+        setProducts(newProducts);
+
         alert(`Checkout Berhasil!\nInvoice: ${invoiceNumber}\nTotal: ${formatCurrency(total)}\nTerima kasih, ${customer.name}!`);
         
         // Reset state
@@ -54,15 +100,12 @@ const Sales: React.FC = () => {
         setPaymentMethod(PaymentMethod.Tunai);
     };
 
-    const total = cart.reduce((sum, item) => sum + item.sellPrice * item.quantity, 0);
 
-    const filteredProducts = products.filter(p =>
+    const filteredProducts = availableProducts.filter(p =>
         p.brand.toLowerCase().includes(searchTerm.toLowerCase()) ||
         p.model.toLowerCase().includes(searchTerm.toLowerCase())
     );
     
-    const formatCurrency = (value: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(value);
-
     return (
         <div className="p-4 md:p-8 grid grid-cols-1 lg:grid-cols-3 gap-8 h-[calc(100vh-80px)]">
             {/* Product Selection */}
@@ -83,6 +126,7 @@ const Sales: React.FC = () => {
                                 <img src={product.imageUrl} alt={product.model} className="w-full h-24 object-cover rounded-md mb-2"/>
                                 <p className="text-sm font-semibold text-gray-800 dark:text-white truncate group-hover:text-indigo-600">{product.brand} {product.model}</p>
                                 <p className="text-xs text-gray-500">{formatCurrency(product.sellPrice)}</p>
+                                <p className="text-xs text-gray-400 mt-1">Stok: {product.stock}</p>
                             </div>
                         ))}
                     </div>

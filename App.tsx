@@ -6,24 +6,29 @@ import MasterData from './views/MasterData';
 import Sales from './views/Sales';
 import Reports from './views/Reports';
 import VoiceAgent from './components/VoiceAgent';
+import { mockProducts, mockSales } from './data/mockData';
+import { Product, Sale } from './types';
 
 type View = 'dashboard' | 'masterdata' | 'sales' | 'reports';
 
 const App: React.FC = () => {
     const [activeView, setActiveView] = useState<View>('dashboard');
+    // Lifted state for the entire application
+    const [products, setProducts] = useState<Product[]>(mockProducts);
+    const [sales, setSales] = useState<Sale[]>(mockSales);
 
     const renderView = () => {
         switch (activeView) {
             case 'dashboard':
-                return <Dashboard />;
+                return <Dashboard products={products} sales={sales} />;
             case 'masterdata':
-                return <MasterData />;
+                return <MasterData products={products} setProducts={setProducts} />;
             case 'sales':
-                return <Sales />;
+                return <Sales products={products} setProducts={setProducts} sales={sales} setSales={setSales} />;
             case 'reports':
-                return <Reports />;
+                return <Reports products={products} sales={sales} />;
             default:
-                return <Dashboard />;
+                return <Dashboard products={products} sales={sales} />;
         }
     };
 
@@ -64,7 +69,8 @@ const App: React.FC = () => {
 
             <main className="flex-1 overflow-y-auto relative">
                 {renderView()}
-                <VoiceAgent />
+                {/* VoiceAgent now receives live data */}
+                <VoiceAgent products={products} sales={sales} />
             </main>
         </div>
     );

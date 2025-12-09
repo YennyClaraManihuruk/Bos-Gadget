@@ -1,11 +1,16 @@
+
 import React, { useState, useMemo } from 'react';
-import { mockSales, mockProducts } from '../data/mockData';
 import { Sale, Product } from '../types';
 import { DownloadIcon } from '../components/icons';
 
 type ReportTab = 'penjualan' | 'labarugi' | 'stok' | 'produk';
 
-const Reports: React.FC = () => {
+interface ReportsProps {
+    products: Product[];
+    sales: Sale[];
+}
+
+const Reports: React.FC<ReportsProps> = ({ products, sales }) => {
     const [activeTab, setActiveTab] = useState<ReportTab>('penjualan');
     
     const formatCurrency = (value: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(value);
@@ -23,7 +28,7 @@ const Reports: React.FC = () => {
                 </tr>
             </thead>
             <tbody>
-                {mockSales.slice(0, 15).map(sale => (
+                {sales.slice().reverse().slice(0, 15).map(sale => (
                     <tr key={sale.invoiceNumber} className="bg-white border-b dark:bg-gray-800 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600">
                         <td className="px-6 py-4 font-medium text-gray-900 dark:text-white">{sale.invoiceNumber}</td>
                         <td className="px-6 py-4">{formatDate(sale.date)}</td>
@@ -38,11 +43,11 @@ const Reports: React.FC = () => {
 
     const LaporanLabaRugi = () => {
         const { totalPenjualan, totalModal, labaKotor } = useMemo(() => {
-            const totalPenjualan = mockSales.reduce((sum, sale) => sum + sale.total, 0);
-            const totalModal = mockSales.reduce((sum, sale) => sum + sale.items.reduce((itemSum, item) => itemSum + item.purchasePrice * item.quantity, 0), 0);
+            const totalPenjualan = sales.reduce((sum, sale) => sum + sale.total, 0);
+            const totalModal = sales.reduce((sum, sale) => sum + sale.items.reduce((itemSum, item) => itemSum + item.purchasePrice * item.quantity, 0), 0);
             const labaKotor = totalPenjualan - totalModal;
             return { totalPenjualan, totalModal, labaKotor };
-        }, []);
+        }, [sales]);
 
 
         return (
@@ -74,7 +79,7 @@ const Reports: React.FC = () => {
                 </tr>
             </thead>
             <tbody>
-                {mockProducts.filter(p => p.stock <= p.minStock).map(product => (
+                {products.filter(p => p.stock <= p.minStock).map(product => (
                     <tr key={product.id} className="bg-white border-b dark:bg-gray-800 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600">
                         <td className="px-6 py-4 font-medium text-gray-900 dark:text-white">{product.id}</td>
                         <td className="px-6 py-4">{product.brand} {product.model}</td>
@@ -88,23 +93,23 @@ const Reports: React.FC = () => {
     
     const LaporanProduk = () => {
         const productSales = useMemo(() => {
-            const salesCount = mockSales.flatMap(s => s.items).reduce((acc, item) => {
+            const salesCount = sales.flatMap(s => s.items).reduce((acc, item) => {
                 acc[item.id] = (acc[item.id] || 0) + item.quantity;
                 return acc;
             }, {} as Record<string, number>);
 
             const soldProducts = Object.keys(salesCount).map(id => ({
-                product: mockProducts.find(p => p.id === id),
+                product: products.find(p => p.id === id),
                 quantity: salesCount[id]
             })).filter(item => item.product);
             
             soldProducts.sort((a,b) => b.quantity - a.quantity);
             
             const soldProductIds = new Set(soldProducts.map(p => p.product!.id));
-            const idleProducts = mockProducts.filter(p => !soldProductIds.has(p.id));
+            const idleProducts = products.filter(p => !soldProductIds.has(p.id));
 
             return { top: soldProducts.slice(0, 10), idle: idleProducts };
-        }, []);
+        }, [sales, products]);
 
         return (
             <div className="p-6 grid grid-cols-1 lg:grid-cols-2 gap-8">

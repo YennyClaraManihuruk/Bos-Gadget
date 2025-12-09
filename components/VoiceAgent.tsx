@@ -2,12 +2,27 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
 import { MicIcon, SquareIcon } from './icons';
-import { mockProducts, mockSales } from '../data/mockData';
+import { Product, Sale } from '../types';
 
-const VoiceAgent: React.FC = () => {
+interface VoiceAgentProps {
+    products: Product[];
+    sales: Sale[];
+}
+
+const VoiceAgent: React.FC<VoiceAgentProps> = ({ products, sales }) => {
   const [isActive, setIsActive] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   
+  // Refs to hold latest data to be accessed inside callbacks without closures issues
+  const productsRef = useRef(products);
+  const salesRef = useRef(sales);
+
+  // Update refs when props change
+  useEffect(() => {
+    productsRef.current = products;
+    salesRef.current = sales;
+  }, [products, sales]);
+
   // Audio contexts and nodes
   const inputAudioContextRef = useRef<AudioContext | null>(null);
   const outputAudioContextRef = useRef<AudioContext | null>(null);
@@ -21,25 +36,45 @@ const VoiceAgent: React.FC = () => {
   const nextStartTimeRef = useRef<number>(0);
   const sourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
 
-  // Generate system instruction with current data context
+  // Generate system instruction with LIVE data context
   const getSystemInstruction = () => {
-    const productSummary = mockProducts.map(p => 
-      `${p.brand} ${p.model} (Stok: ${p.stock}, Harga: ${new Intl.NumberFormat('id-ID').format(p.sellPrice)})`
+    // Use the ref values to get the most up-to-date data when connecting
+    const currentProducts = productsRef.current;
+    const currentSales = salesRef.current;
+
+    const productSummary = currentProducts.map(p => 
+      `- ${p.brand} ${p.model} (${p.quality}): Stok ${p.stock}, Harga ${new Intl.NumberFormat('id-ID').format(p.sellPrice)}`
     ).join('\n');
     
-    const totalSales = mockSales.reduce((sum, s) => sum + s.total, 0);
-    const totalTx = mockSales.length;
+    const totalSales = currentSales.reduce((sum, s) => sum + s.total, 0);
+    const totalTx = currentSales.length;
 
-    return `Anda adalah SiBos, asisten suara AI untuk toko SiBosGadget. 
-    Karakter Anda: Profesional, ramah, dan ringkas.
-    Tugas: Menjawab pertanyaan tentang stok barang, harga, dan performa penjualan.
+    // Calculate recent sales (last 5)
+    const recentSales = currentSales.slice(-5).map(s => 
+        `${s.items.map(i => i.model).join(', ')} terjual seharga ${new Intl.NumberFormat('id-ID').format(s.total)}`
+    ).join('; ');
+
+    return `Anda adalah SiBos, asisten suara AI cerdas untuk toko SiBosGadget.
     
-    Data Toko Saat Ini:
+    TUGAS UTAMA:
+    Menjawab pertanyaan owner/karyawan tentang stok, harga, dan laporan penjualan secara real-time.
+    
+    DATA REAL-TIME TOKO (Gunakan data ini untuk menjawab):
+    
+    1. DAFTAR PRODUK & STOK:
     ${productSummary}
     
-    Total Penjualan: Rp ${new Intl.NumberFormat('id-ID').format(totalSales)} dari ${totalTx} transaksi.
+    2. RINGKASAN PENJUALAN:
+    - Total Omset: Rp ${new Intl.NumberFormat('id-ID').format(totalSales)}
+    - Total Transaksi: ${totalTx}
+    - 5 Penjualan Terakhir: ${recentSales}
     
-    Jawablah pertanyaan dengan singkat dan jelas dalam Bahasa Indonesia.`;
+    INSTRUKSI GAYA BICARA:
+    - Jawab dengan singkat, padat, dan langsung ke poin (karena ini percakapan suara).
+    - Gunakan Bahasa Indonesia yang natural dan profesional.
+    - Jika stok habis, sarankan restock.
+    - Anda bisa menghitung total nilai aset jika ditanya.
+    `;
   };
 
   const connect = async () => {
@@ -56,7 +91,6 @@ const VoiceAgent: React.FC = () => {
       }
 
       // 2. Get Microphone Stream FIRST
-      // This validates hardware access before setting up complex audio graphs
       const stream = await navigator.mediaDevices.getUserMedia({ 
         audio: {
             echoCancellation: true,
@@ -69,9 +103,7 @@ const VoiceAgent: React.FC = () => {
       // 3. Initialize Audio Contexts
       const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
       
-      // Input: 16kHz required by Gemini
       inputAudioContextRef.current = new AudioContextClass({ sampleRate: 16000 });
-      // Output: 24kHz required by Gemini
       outputAudioContextRef.current = new AudioContextClass({ sampleRate: 24000 });
       
       outputNodeRef.current = outputAudioContextRef.current.createGain();
@@ -93,7 +125,6 @@ const VoiceAgent: React.FC = () => {
             const source = inputAudioContextRef.current.createMediaStreamSource(inputStreamRef.current);
             sourceRef.current = source;
             
-            // Buffer size 4096, 1 input channel, 1 output channel
             const processor = inputAudioContextRef.current.createScriptProcessor(4096, 1, 1);
             processorRef.current = processor;
             
@@ -112,13 +143,10 @@ const VoiceAgent: React.FC = () => {
             processor.connect(inputAudioContextRef.current.destination);
           },
           onmessage: async (message: LiveServerMessage) => {
-            // Handle Audio Output
             const base64Audio = message.serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
             
             if (base64Audio && outputAudioContextRef.current && outputNodeRef.current) {
                 const ctx = outputAudioContextRef.current;
-                
-                // Ensure smooth playback timing
                 nextStartTimeRef.current = Math.max(nextStartTimeRef.current, ctx.currentTime);
                 
                 const audioBuffer = await decodeAudioData(
@@ -161,6 +189,7 @@ const VoiceAgent: React.FC = () => {
              speechConfig: {
                  voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } }
              },
+             // Generate instruction dynamically when connecting
              systemInstruction: getSystemInstruction(),
         }
       };
@@ -177,8 +206,6 @@ const VoiceAgent: React.FC = () => {
           errorMessage = "Mikrofon tidak ditemukan. Pastikan perangkat Anda memiliki mikrofon.";
       } else if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
           errorMessage = "Akses mikrofon ditolak. Mohon izinkan akses di pengaturan browser.";
-      } else if (error.name === 'NotSupportedError') {
-          errorMessage = "Format audio tidak didukung oleh browser ini.";
       }
       
       alert(errorMessage);
@@ -186,13 +213,11 @@ const VoiceAgent: React.FC = () => {
   };
 
   const disconnect = () => {
-    // Stop Microphone
     if (inputStreamRef.current) {
       inputStreamRef.current.getTracks().forEach(track => track.stop());
       inputStreamRef.current = null;
     }
     
-    // Disconnect Nodes
     if (sourceRef.current) {
         try { sourceRef.current.disconnect(); } catch (e) {}
     }
@@ -200,7 +225,6 @@ const VoiceAgent: React.FC = () => {
         try { processorRef.current.disconnect(); } catch (e) {}
     }
     
-    // Close Contexts
     if (inputAudioContextRef.current && inputAudioContextRef.current.state !== 'closed') {
         inputAudioContextRef.current.close();
     }
@@ -223,20 +247,17 @@ const VoiceAgent: React.FC = () => {
     }
   };
 
-  // Cleanup on unmount
   useEffect(() => {
       return () => {
           disconnect();
       }
   }, []);
-
-  // --- Audio Utils ---
   
+  // --- Audio Utils ---
   function createBlob(data: Float32Array) {
     const l = data.length;
     const int16 = new Int16Array(l);
     for (let i = 0; i < l; i++) {
-        // Clamp and convert to 16-bit PCM
         const s = Math.max(-1, Math.min(1, data[i]));
         int16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
     }
@@ -293,7 +314,6 @@ const VoiceAgent: React.FC = () => {
         ${isActive ? 'bg-red-500 hover:bg-red-600' : 'bg-indigo-600 hover:bg-indigo-700'} 
         ${isConnecting ? 'cursor-wait opacity-80' : ''}`}
       >
-        {/* Pulsing effect when active */}
         {isActive && (
             <span className="absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75 animate-ping"></span>
         )}
@@ -305,7 +325,6 @@ const VoiceAgent: React.FC = () => {
         )}
       </button>
       
-      {/* Tooltip/Label */}
       <div className="absolute bottom-20 right-0 w-max bg-gray-900 text-white text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity">
         {isActive ? 'Matikan AI' : 'Tanya SiBos'}
       </div>

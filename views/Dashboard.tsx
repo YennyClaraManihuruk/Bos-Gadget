@@ -2,31 +2,35 @@
 import React from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import DashboardCard from '../components/DashboardCard';
-import { mockProducts, mockSales } from '../data/mockData';
 import { ShoppingCartIcon, BoxIcon, FileTextIcon } from '../components/icons';
-import { Product } from '../types';
+import { Product, Sale } from '../types';
 
-const Dashboard: React.FC = () => {
-    const totalSales = mockSales.reduce((sum, sale) => sum + sale.total, 0);
-    const totalProfit = mockSales.reduce((sum, sale) => {
+interface DashboardProps {
+    products: Product[];
+    sales: Sale[];
+}
+
+const Dashboard: React.FC<DashboardProps> = ({ products, sales }) => {
+    const totalSales = sales.reduce((sum, sale) => sum + sale.total, 0);
+    const totalProfit = sales.reduce((sum, sale) => {
         const cost = sale.items.reduce((itemSum, item) => itemSum + (item.purchasePrice * item.quantity), 0);
         return sum + (sale.total - cost);
     }, 0);
-    const lowStockItems = mockProducts.filter(p => p.stock <= p.minStock).length;
+    const lowStockItems = products.filter(p => p.stock <= p.minStock).length;
     
     const getTopProduct = (): Product | null => {
-        const salesCount = mockSales.flatMap(s => s.items).reduce((acc, item) => {
+        const salesCount = sales.flatMap(s => s.items).reduce((acc, item) => {
             acc[item.id] = (acc[item.id] || 0) + item.quantity;
             return acc;
         }, {} as Record<string, number>);
 
         const topProductId = Object.keys(salesCount).sort((a, b) => salesCount[b] - salesCount[a])[0];
-        return mockProducts.find(p => p.id === topProductId) || null;
+        return products.find(p => p.id === topProductId) || null;
     };
 
     const topProduct = getTopProduct();
 
-    const salesByMonth = mockSales.reduce((acc, sale) => {
+    const salesByMonth = sales.reduce((acc, sale) => {
         const month = sale.date.toLocaleString('default', { month: 'short' });
         const year = sale.date.getFullYear();
         const key = `${month} ${year}`;
@@ -39,7 +43,7 @@ const Dashboard: React.FC = () => {
         return acc;
     }, {} as Record<string, {name: string, Penjualan: number, Laba: number, date: Date}>);
 
-    const chartData = Object.values(salesByMonth)
+    const chartData = (Object.values(salesByMonth) as {name: string, Penjualan: number, Laba: number, date: Date}[])
         .sort((a, b) => a.date.getTime() - b.date.getTime())
         .slice(-6); // Last 6 months
 
