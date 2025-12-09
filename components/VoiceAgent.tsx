@@ -7,8 +7,6 @@ import { mockProducts, mockSales } from '../data/mockData';
 const VoiceAgent: React.FC = () => {
   const [isActive, setIsActive] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
   
   // Audio contexts and nodes
   const inputAudioContextRef = useRef<AudioContext | null>(null);
@@ -47,20 +45,40 @@ const VoiceAgent: React.FC = () => {
   const connect = async () => {
     setIsConnecting(true);
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+      // 0. Check API Key
+      if (!process.env.API_KEY) {
+        throw new Error("API Key tidak ditemukan.");
+      }
+
+      // 1. Check Browser Support
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error("Browser Anda tidak mendukung akses mikrofon.");
+      }
+
+      // 2. Get Microphone Stream FIRST
+      // This validates hardware access before setting up complex audio graphs
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+        }
+      });
+      inputStreamRef.current = stream;
+
+      // 3. Initialize Audio Contexts
+      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
       
-      // Initialize Audio Contexts
       // Input: 16kHz required by Gemini
-      inputAudioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 16000 });
+      inputAudioContextRef.current = new AudioContextClass({ sampleRate: 16000 });
       // Output: 24kHz required by Gemini
-      outputAudioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 24000 });
+      outputAudioContextRef.current = new AudioContextClass({ sampleRate: 24000 });
       
       outputNodeRef.current = outputAudioContextRef.current.createGain();
       outputNodeRef.current.connect(outputAudioContextRef.current.destination);
 
-      // Get Microphone Stream
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      inputStreamRef.current = stream;
+      // 4. Initialize GenAI Client
+      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
       const config = {
         model: 'gemini-2.5-flash-native-audio-preview-09-2025',
@@ -70,9 +88,9 @@ const VoiceAgent: React.FC = () => {
             setIsActive(true);
             
             // Setup Audio Input Processing
-            if (!inputAudioContextRef.current) return;
+            if (!inputAudioContextRef.current || !inputStreamRef.current) return;
             
-            const source = inputAudioContextRef.current.createMediaStreamSource(stream);
+            const source = inputAudioContextRef.current.createMediaStreamSource(inputStreamRef.current);
             sourceRef.current = source;
             
             // Buffer size 4096, 1 input channel, 1 output channel
@@ -149,10 +167,21 @@ const VoiceAgent: React.FC = () => {
 
       sessionPromiseRef.current = ai.live.connect(config);
 
-    } catch (error) {
+    } catch (error: any) {
       console.error("Connection failed", error);
       setIsConnecting(false);
-      alert("Gagal mengaktifkan Voice AI. Pastikan izin mikrofon diberikan.");
+      disconnect();
+
+      let errorMessage = "Gagal mengaktifkan Voice AI.";
+      if (error.name === 'NotFoundError' || error.message?.includes('device not found')) {
+          errorMessage = "Mikrofon tidak ditemukan. Pastikan perangkat Anda memiliki mikrofon.";
+      } else if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+          errorMessage = "Akses mikrofon ditolak. Mohon izinkan akses di pengaturan browser.";
+      } else if (error.name === 'NotSupportedError') {
+          errorMessage = "Format audio tidak didukung oleh browser ini.";
+      }
+      
+      alert(errorMessage);
     }
   };
 
@@ -164,16 +193,20 @@ const VoiceAgent: React.FC = () => {
     }
     
     // Disconnect Nodes
-    if (sourceRef.current) sourceRef.current.disconnect();
-    if (processorRef.current) processorRef.current.disconnect();
+    if (sourceRef.current) {
+        try { sourceRef.current.disconnect(); } catch (e) {}
+    }
+    if (processorRef.current) {
+        try { processorRef.current.disconnect(); } catch (e) {}
+    }
     
     // Close Contexts
-    if (inputAudioContextRef.current) inputAudioContextRef.current.close();
-    if (outputAudioContextRef.current) outputAudioContextRef.current.close();
-    
-    // Close Session (Not explicitly available on promise, rely on track stop or page unload usually, 
-    // but the library might handle it. For this demo, we just reset state).
-    // Ideally: session.close() if we had the session object stored.
+    if (inputAudioContextRef.current && inputAudioContextRef.current.state !== 'closed') {
+        inputAudioContextRef.current.close();
+    }
+    if (outputAudioContextRef.current && outputAudioContextRef.current.state !== 'closed') {
+        outputAudioContextRef.current.close();
+    }
     
     setIsActive(false);
     setIsConnecting(false);
@@ -189,6 +222,13 @@ const VoiceAgent: React.FC = () => {
       connect();
     }
   };
+
+  // Cleanup on unmount
+  useEffect(() => {
+      return () => {
+          disconnect();
+      }
+  }, []);
 
   // --- Audio Utils ---
   
