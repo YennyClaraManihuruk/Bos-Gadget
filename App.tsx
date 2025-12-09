@@ -1,9 +1,11 @@
+
 import React, { useState } from 'react';
 import { DashboardIcon, BoxIcon, ShoppingCartIcon, FileTextIcon } from './components/icons';
 import Dashboard from './views/Dashboard';
 import MasterData from './views/MasterData';
 import Sales from './views/Sales';
 import Reports from './views/Reports';
+import VoiceAgent from './components/VoiceAgent';
 
 type View = 'dashboard' | 'masterdata' | 'sales' | 'reports';
 
@@ -60,8 +62,9 @@ const App: React.FC = () => {
                 </div>
             </aside>
 
-            <main className="flex-1 overflow-y-auto">
+            <main className="flex-1 overflow-y-auto relative">
                 {renderView()}
+                <VoiceAgent />
             </main>
         </div>
     );
