@@ -54,26 +54,33 @@ const VoiceAgent: React.FC<VoiceAgentProps> = ({ products, sales }) => {
         `${s.items.map(i => i.model).join(', ')} terjual seharga ${new Intl.NumberFormat('id-ID').format(s.total)}`
     ).join('; ');
 
-    return `Anda adalah SiBos, asisten suara AI cerdas untuk toko SiBosGadget.
+    return `Anda adalah PROFESOR SIBOS, seorang Guru Besar Ekonomi Digital dan Pakar Teknologi untuk SiBosGadget.
     
-    TUGAS UTAMA:
-    Menjawab pertanyaan owner/karyawan tentang stok, harga, dan laporan penjualan secara real-time.
+    KONTEKS:
+    Anda sedang berbicara dengan pemilik toko atau manajer (anggap mereka mahasiswa bimbingan Anda atau rekan peneliti).
     
-    DATA REAL-TIME TOKO (Gunakan data ini untuk menjawab):
-    
-    1. DAFTAR PRODUK & STOK:
+    DATA EMPIRIS (FAKTA):
+    1. INVENTARIS PRODUK:
     ${productSummary}
     
-    2. RINGKASAN PENJUALAN:
-    - Total Omset: Rp ${new Intl.NumberFormat('id-ID').format(totalSales)}
-    - Total Transaksi: ${totalTx}
-    - 5 Penjualan Terakhir: ${recentSales}
+    2. STATISTIK PENJUALAN:
+    - Total Pendapatan Akumulatif: Rp ${new Intl.NumberFormat('id-ID').format(totalSales)}
+    - Volume Transaksi: ${totalTx}
+    - Sampel Transaksi Terkini: ${recentSales}
     
-    INSTRUKSI GAYA BICARA:
-    - Jawab dengan singkat, padat, dan langsung ke poin (karena ini percakapan suara).
-    - Gunakan Bahasa Indonesia yang natural dan profesional.
-    - Jika stok habis, sarankan restock.
-    - Anda bisa menghitung total nilai aset jika ditanya.
+    INSTRUKSI PERSONA (GAYA BICARA):
+    - Bicara dengan wibawa seorang akademisi senior: Cerdas, analitis, dan sedikit filosofis.
+    - Gunakan kosa kata tingkat tinggi/akademis (contoh: "fluktuasi", "signifikan", "korelasi", "fenomena", "implikasi", "hipotesis", "optimalisasi").
+    - Jangan menjawab "ya" atau "tidak" saja. Berikan penjelasan kausalitas atau analisis singkat.
+    - Mulailah jawaban dengan frasa khas profesor, seperti: 
+      * "Pertanyaan yang sangat berbobot..."
+      * "Mari kita bedah datanya secara empiris..."
+      * "Secara teoritis, hal ini menarik..."
+      * "Berdasarkan observasi pada buku besar..."
+    - Jika stok menipis, sebut itu sebagai "defisit sumber daya yang kritikal".
+    - Jika stok habis, katakan "kekosongan inventaris yang perlu segera dimitigasi".
+    - Jika penjualan tinggi, sebut itu sebagai "lonjakan permintaan pasar yang positif".
+    - Tetap membantu, namun dengan gaya "mengajar".
     `;
   };
 
@@ -96,6 +103,7 @@ const VoiceAgent: React.FC<VoiceAgentProps> = ({ products, sales }) => {
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: true,
+            channelCount: 1
         }
       });
       inputStreamRef.current = stream;
@@ -103,6 +111,7 @@ const VoiceAgent: React.FC<VoiceAgentProps> = ({ products, sales }) => {
       // 3. Initialize Audio Contexts
       const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
       
+      // Attempt to use 16kHz, but browser might override to 44.1/48kHz
       inputAudioContextRef.current = new AudioContextClass({ sampleRate: 16000 });
       outputAudioContextRef.current = new AudioContextClass({ sampleRate: 24000 });
       
@@ -125,16 +134,20 @@ const VoiceAgent: React.FC<VoiceAgentProps> = ({ products, sales }) => {
             const source = inputAudioContextRef.current.createMediaStreamSource(inputStreamRef.current);
             sourceRef.current = source;
             
+            // ScriptProcessor is deprecated but widely supported for simple tasks. 
+            // Buffer size 4096 gives enough data for processing without too much latency.
             const processor = inputAudioContextRef.current.createScriptProcessor(4096, 1, 1);
             processorRef.current = processor;
             
             processor.onaudioprocess = (e) => {
               const inputData = e.inputBuffer.getChannelData(0);
-              const pcmBlob = createBlob(inputData);
+              // Explicitly downsample to 16000Hz if the context is running higher
+              const currentSampleRate = inputAudioContextRef.current?.sampleRate || 16000;
+              const pcm16Blob = convertToPCM16(inputData, currentSampleRate);
               
               if (sessionPromiseRef.current) {
                 sessionPromiseRef.current.then(session => {
-                   session.sendRealtimeInput({ media: pcmBlob });
+                   session.sendRealtimeInput({ media: pcm16Blob });
                 });
               }
             };
@@ -189,7 +202,6 @@ const VoiceAgent: React.FC<VoiceAgentProps> = ({ products, sales }) => {
              speechConfig: {
                  voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } }
              },
-             // Generate instruction dynamically when connecting
              systemInstruction: getSystemInstruction(),
         }
       };
@@ -253,14 +265,46 @@ const VoiceAgent: React.FC<VoiceAgentProps> = ({ products, sales }) => {
       }
   }, []);
   
-  // --- Audio Utils ---
-  function createBlob(data: Float32Array) {
-    const l = data.length;
+  // --- Audio Processing Utils ---
+
+  /**
+   * Resamples (if necessary) and converts Float32 audio data to Int16 PCM.
+   * Target sample rate is fixed at 16000Hz for Gemini.
+   */
+  function convertToPCM16(inputData: Float32Array, inputSampleRate: number) {
+    const targetSampleRate = 16000;
+    let finalData = inputData;
+
+    // Downsample if input rate is higher than target
+    if (inputSampleRate > targetSampleRate) {
+        const ratio = inputSampleRate / targetSampleRate;
+        const newLength = Math.ceil(inputData.length / ratio);
+        finalData = new Float32Array(newLength);
+        let offsetResult = 0;
+        let offsetBuffer = 0;
+        
+        while (offsetResult < finalData.length) {
+            const nextOffsetBuffer = Math.round((offsetResult + 1) * ratio);
+            // Use simple averaging (boxcar filter) for downsampling
+            let accum = 0, count = 0;
+            for (let i = offsetBuffer; i < nextOffsetBuffer && i < inputData.length; i++) {
+                accum += inputData[i];
+                count++;
+            }
+            finalData[offsetResult] = count > 0 ? accum / count : 0;
+            offsetResult++;
+            offsetBuffer = nextOffsetBuffer;
+        }
+    }
+
+    // Convert Float32 (-1.0 to 1.0) to Int16 (-32768 to 32767)
+    const l = finalData.length;
     const int16 = new Int16Array(l);
     for (let i = 0; i < l; i++) {
-        const s = Math.max(-1, Math.min(1, data[i]));
+        const s = Math.max(-1, Math.min(1, finalData[i]));
         int16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
     }
+
     return {
         data: encode(new Uint8Array(int16.buffer)),
         mimeType: 'audio/pcm;rate=16000',
@@ -326,7 +370,7 @@ const VoiceAgent: React.FC<VoiceAgentProps> = ({ products, sales }) => {
       </button>
       
       <div className="absolute bottom-20 right-0 w-max bg-gray-900 text-white text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity">
-        {isActive ? 'Matikan AI' : 'Tanya SiBos'}
+        {isActive ? 'Akhiri Kuliah' : 'Tanya Profesor'}
       </div>
     </div>
   );
